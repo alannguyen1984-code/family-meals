@@ -15,7 +15,7 @@ dialog{width:92%;max-width:520px;border-radius:14px}
 </style></head><body>
 <div class="row"><button id="tToday" data-a="tab" data-v="today">Today</button><button id="tRec" data-a="tab" data-v="recipes">Recipes</button></div>
 <main></main><dialog></dialog>
-<script src="logic.js"></script><script>
+<script src="logic.js"></script><script src="library.js"></script><script>
 const $=s=>document.querySelector(s),main=$('main'),dlg=$('dialog');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const NAMES={man:'Món mặn',canh:'Canh',rau:'Rau',one:'One-dish'};
@@ -25,14 +25,32 @@ const store=(n,m='readonly')=>db.transaction(n,m).objectStore(n);
 const put=(n,v)=>req(store(n,'readwrite').put(v));
 const day=n=>{const d=new Date();d.setDate(d.getDate()+n);return L.localDate(d)};
 async function load(){recipes=await req(store('recipes').getAll());history_=await req(store('history').getAll())}
+function why(){
+  const wk=[0,6].includes(new Date().getDay());
+  if(!recipes.length)return 'No recipes are saved on this device yet. Add them in the Recipes tab, or restore a backup.';
+  if(!wk&&recipes.every(r=>r.weekend))return 'All your dishes are marked Weekend dish, so they show only on Saturday and Sunday.';
+  if(recipes.every(r=>r.ahead))return 'All your dishes need doing ahead, so they are listed under Tomorrow.';
+  return limit?'No dinner fits this time. Tap Plenty.':'No dish can be suggested today. Check the Weekend dish and Do ahead settings in Recipes.';
+}
 function refresh(){
   const a=L.suggest(recipes.filter(r=>!r.ahead),history_,day(0),limit);
   const b=L.suggest(recipes,history_,day(1),limit);
   cards={today:a.meals,tom:b.meals.filter(m=>m.some(r=>r.ahead))};
   note=(a.missing.length?'Add (or allow more time for): '+a.missing.map(t=>NAMES[t]).join(', ')+'. ':'')+(a.relaxed?'Too few dishes, so some repeat more than twice a week.':'');
+  if(!a.meals.length)note=why();
+}
+const credit=r=>r.credit?.startsWith('https://vi.wikipedia.org/')?` <a href="${esc(r.credit)}" target="_blank" rel="noopener">photo source</a>`:'';
+async function photos(){
+  for(const r of recipes.filter(r=>r.wiki&&!r.photo)){
+    try{const j=await(await fetch('https://vi.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(r.wiki))).json();
+      if(j.type!=='standard'||!j.thumbnail)continue;
+      r.photo=await shrink(await(await fetch(j.thumbnail.source)).blob());r.credit=j.content_urls.desktop.page;
+      if(recipes.includes(r)){await put('recipes',r);render()}
+    }catch{delete r.photo}
+  }
 }
 const pic=r=>r.photo?`<img src="${esc(r.photo)}" alt="">`:'';
-const info=r=>`<span>${esc(r.name)}<br><small>${NAMES[r.type]} · ${r.prep} prep · ${r.cook} cook</small></span>`;
+const info=r=>`<span>${esc(r.name)}<br><small>${NAMES[r.type]} · ${r.prep} prep · ${r.cook} cook</small>${credit(r)}</span>`;
 const btn=(a,label,d='')=>`<button data-a="${a}" ${d}>${label}</button>`;
 const like=r=>btn('like','♡ '+(r.likes||0),`data-id="${r.id}"`);
 function card(m,k,i){
@@ -42,13 +60,13 @@ function card(m,k,i){
 }
 function render(){
   $('#tToday').className=view==='today'?'on':'';$('#tRec').className=view==='recipes'?'on':'';
-  if(view==='recipes'){main.innerHTML=`<div class="row">${btn('edit','+ New recipe')}${btn('backup','Back up')}<label>Restore <input type="file" id="restore" accept=".json"></label></div>`
+  if(view==='recipes'){main.innerHTML=`<div class="row">${btn('edit','+ New recipe')}${btn('lib','Add Vietnamese dishes')}${btn('backup','Back up')}<label>Restore <input type="file" id="restore" accept=".json"></label></div>`
     +recipes.map(r=>`<div class="row">${pic(r)}${info(r)}${like(r)}${btn('edit','Edit',`data-id="${r.id}"`)}${btn('del','Delete',`data-id="${r.id}"`)}</div>`).join('');return}
   const done=history_.find(e=>e.date===day(0));
   main.innerHTML=`<div class="row">${[[30,'30 min'],[60,'1 hour'],[null,'Plenty']].map(([v,l])=>`<button data-a="limit" data-v="${v??''}" class="${limit===v?'on':''}">${l}</button>`).join('')}</div>`
     +(done?`<p><b>Tonight:</b> ${done.recipeIds.map(id=>esc(recipes.find(r=>r.id===id)?.name)).join(', ')}</p>`:'')
     +`<p><small>${esc(note)}</small></p>`+cards.today.map((m,i)=>card(m,'today',i)).join('')
-    +`<div class="row">${btn('more','Show others')}${cards.today.length>1?btn('vote','Family vote'):''}</div>`
+    +`<div class="row">${cards.today.length?btn('more','Show others'):''}${cards.today.length>1?btn('vote','Family vote'):''}</div>`
     +(cards.tom.length?'<h3>Tomorrow (prepare tonight)</h3>'+cards.tom.map((m,i)=>card(m,'tom',i)).join(''):'');
 }
 const show=html=>{dlg.innerHTML=html+`<div class="row">${btn('close','Cancel')}</div>`;if(!dlg.open)dlg.showModal()};
@@ -73,6 +91,8 @@ function ballot(){
   show(`<h3>${w.length>1?'A tie: you decide':'Winner'}</h3>`+w.map(i=>`<p>${btn('pick',esc(cards.today[i].map(r=>r.name).join(', ')),`data-k="today" data-i="${i}" data-voted="1"`)}</p>`).join(''));
 }
 const actions={
+  lib:async()=>{let n=0;for(const x of LIBRARY)if(!recipes.some(r=>r.name===x.name)){const r={...x,id:'lib-'+Date.now().toString(36)+n++};await put('recipes',r);recipes.push(r)}
+    refresh();alert(n+' dishes added. Photos will appear as they download.');photos()},
   tab:d=>{view=d.v;if(view==='today')refresh()},
   limit:d=>{limit=d.v?+d.v:null;refresh()},
   more:()=>refresh(),
