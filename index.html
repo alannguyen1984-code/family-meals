@@ -1,0 +1,121 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>Family Meals</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{color-scheme:light dark}*{box-sizing:border-box}
+body{font:17px -apple-system,sans-serif;margin:0 auto;max-width:600px;padding:calc(env(safe-area-inset-top) + 12px) 14px 40px}
+button,input,select,textarea{font:inherit;padding:8px 12px;border-radius:10px;border:1px solid #8886}
+button{background:#8882;color:inherit}button.on{background:#c2410c;color:#fff}
+input,select,textarea{width:100%;margin:4px 0}input[type=checkbox]{width:auto}
+.card{border:1px solid #8886;border-radius:14px;padding:12px;margin:12px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.row img{width:60px;height:60px;object-fit:cover;border-radius:10px}.row span{flex:1;min-width:130px}small{opacity:.7}
+dialog{width:92%;max-width:520px;border-radius:14px}
+</style></head><body>
+<div class="row"><button id="tToday" data-a="tab" data-v="today">Today</button><button id="tRec" data-a="tab" data-v="recipes">Recipes</button></div>
+<main></main><dialog></dialog>
+<script src="logic.js"></script><script>
+const $=s=>document.querySelector(s),main=$('main'),dlg=$('dialog');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const NAMES={man:'Món mặn',canh:'Canh',rau:'Rau',one:'One-dish'};
+let db,recipes=[],history_=[],view='today',limit=null,cards={today:[],tom:[]},note='';
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const store=(n,m='readonly')=>db.transaction(n,m).objectStore(n);
+const put=(n,v)=>req(store(n,'readwrite').put(v));
+const day=n=>{const d=new Date();d.setDate(d.getDate()+n);return L.localDate(d)};
+async function load(){recipes=await req(store('recipes').getAll());history_=await req(store('history').getAll())}
+function refresh(){
+  const a=L.suggest(recipes.filter(r=>!r.ahead),history_,day(0),limit);
+  const b=L.suggest(recipes,history_,day(1),limit);
+  cards={today:a.meals,tom:b.meals.filter(m=>m.some(r=>r.ahead))};
+  note=(a.missing.length?'Add (or allow more time for): '+a.missing.map(t=>NAMES[t]).join(', ')+'. ':'')+(a.relaxed?'Too few dishes, so some repeat more than twice a week.':'');
+}
+const pic=r=>r.photo?`<img src="${esc(r.photo)}" alt="">`:'';
+const info=r=>`<span>${esc(r.name)}<br><small>${NAMES[r.type]} · ${r.prep} prep · ${r.cook} cook</small></span>`;
+const btn=(a,label,d='')=>`<button data-a="${a}" ${d}>${label}</button>`;
+const like=r=>btn('like','♡ '+(r.likes||0),`data-id="${r.id}"`);
+function card(m,k,i){
+  const at=`data-k="${k}" data-i="${i}"`;
+  return `<div class="card">${m.map(r=>`<div class="row">${pic(r)}${info(r)}${like(r)}${btn('swap','Swap',at+` data-id="${r.id}"`)}${btn('choose','Choose',at+` data-id="${r.id}"`)}</div>${r.ahead?`<small>Do ahead: ${esc(r.ahead)}</small>`:''}`).join('')}
+  <small>Total about ${L.mealTime(m)} min${m.some(r=>r.type!=='one')?' · with cơm':''}</small><div class="row">${btn('choose','+ Add a dish',at)}${btn('pick','Pick',at)}</div></div>`;
+}
+function render(){
+  $('#tToday').className=view==='today'?'on':'';$('#tRec').className=view==='recipes'?'on':'';
+  if(view==='recipes'){main.innerHTML=`<div class="row">${btn('edit','+ New recipe')}${btn('backup','Back up')}<label>Restore <input type="file" id="restore" accept=".json"></label></div>`
+    +recipes.map(r=>`<div class="row">${pic(r)}${info(r)}${like(r)}${btn('edit','Edit',`data-id="${r.id}"`)}${btn('del','Delete',`data-id="${r.id}"`)}</div>`).join('');return}
+  const done=history_.find(e=>e.date===day(0));
+  main.innerHTML=`<div class="row">${[[30,'30 min'],[60,'1 hour'],[null,'Plenty']].map(([v,l])=>`<button data-a="limit" data-v="${v??''}" class="${limit===v?'on':''}">${l}</button>`).join('')}</div>`
+    +(done?`<p><b>Tonight:</b> ${done.recipeIds.map(id=>esc(recipes.find(r=>r.id===id)?.name)).join(', ')}</p>`:'')
+    +`<p><small>${esc(note)}</small></p>`+cards.today.map((m,i)=>card(m,'today',i)).join('')
+    +`<div class="row">${btn('more','Show others')}${cards.today.length>1?btn('vote','Family vote'):''}</div>`
+    +(cards.tom.length?'<h3>Tomorrow (prepare tonight)</h3>'+cards.tom.map((m,i)=>card(m,'tom',i)).join(''):'');
+}
+const show=html=>{dlg.innerHTML=html+`<div class="row">${btn('close','Cancel')}</div>`;if(!dlg.open)dlg.showModal()};
+let target=null;
+function form(r={},adding){
+  const f=(n,l,type='text')=>`<label>${l}<input name="${n}" type="${type}" ${type==='number'?'min="0" inputmode="numeric" required':''} value="${esc(r[n])}"></label>`;
+  return `<form data-id="${r.id||''}" data-add="${adding?1:''}">${f('name','Name')}<label>Type<select name="type">${Object.entries(NAMES).map(([v,l])=>`<option value="${v}" ${r.type===v?'selected':''}>${l}</option>`).join('')}</select></label>
+  ${f('prep','Prep minutes','number')}${f('cook','Cooking minutes','number')}<label><input type="checkbox" name="weekend" ${r.weekend?'checked':''}> Weekend dish</label>
+  ${adding?'':f('ahead','Do ahead (e.g. thaw chicken)')+`<label>Ingredients<textarea name="ingredients">${esc(r.ingredients)}</textarea></label><label>Steps<textarea name="steps">${esc(r.steps)}</textarea></label><label>Photo<input type="file" name="photo" accept="image/*"></label>`}
+  <button class="on">${adding?'Save and add to dinner':'Save'}</button></form>`;
+}
+function place(r){const m=cards[target.k][target.i];if(m.some(x=>x.id===r.id))return;const j=m.findIndex(x=>x.id===target.id);j<0?m.push(r):m[j]=r}
+async function shrink(file){
+  const img=await createImageBitmap(file),s=Math.min(1,1200/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=img.width*s;c.height=img.height*s;c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8);
+}
+const family=()=>{try{return localStorage.family||''}catch{return''}};
+let vote=null;
+function ballot(){
+  if(vote.picks.length<vote.names.length)return show(`<h3>${esc(vote.names[vote.picks.length])}, your pick?</h3>`+cards.today.map((m,i)=>`<p>${btn('cast',esc(m.map(r=>r.name).join(', ')),`data-i="${i}"`)}</p>`).join(''));
+  const w=L.tally(vote.picks);
+  show(`<h3>${w.length>1?'A tie: you decide':'Winner'}</h3>`+w.map(i=>`<p>${btn('pick',esc(cards.today[i].map(r=>r.name).join(', ')),`data-k="today" data-i="${i}" data-voted="1"`)}</p>`).join(''));
+}
+const actions={
+  tab:d=>{view=d.v;if(view==='today')refresh()},
+  limit:d=>{limit=d.v?+d.v:null;refresh()},
+  more:()=>refresh(),
+  close:()=>{dlg.close();vote=null},
+  like:async d=>{const r=recipes.find(r=>r.id===d.id);r.likes=(r.likes||0)+1;await put('recipes',r)},
+  swap:d=>{const m=cards[d.k][d.i];cards[d.k][d.i]=L.swap(m,d.id,d.k==='tom'?recipes:recipes.filter(r=>!r.ahead),history_,day(d.k==='tom'?1:0),limit)},
+  choose:d=>{target={...d};const old=recipes.find(r=>r.id===d.id);show('<h3>Choose a dish</h3>'+recipes.map(r=>`<p>${btn('chosen',esc(r.name)+' · '+NAMES[r.type],`data-id="${r.id}"`)}</p>`).join('')+'<h3>Or type a new one</h3>'+form({type:old?.type},true))},
+  chosen:d=>{place(recipes.find(r=>r.id===d.id));dlg.close()},
+  pick:async d=>{const m=cards[d.k][d.i],voted=d.voted?vote.picks.flatMap(i=>cards.today[i].map(r=>r.id)):[];
+    await put('history',{date:day(d.k==='tom'?1:0),recipeIds:m.map(r=>r.id),votedIds:voted});history_=await req(store('history').getAll());dlg.close();vote=null;
+    const a=m.filter(r=>r.ahead);alert('Saved.'+(a.length?' Tonight: '+a.map(r=>r.ahead).join('; '):''))},
+  edit:d=>show(form(recipes.find(r=>r.id===d.id))),
+  del:async d=>{const r=recipes.find(r=>r.id===d.id);if(!confirm('Delete '+r.name+'?'))return;await req(store('recipes','readwrite').delete(d.id));await load();refresh()},
+  vote:()=>{const n=prompt('Who is voting? Names separated by commas',family());const names=(n||'').split(',').map(s=>s.trim()).filter(Boolean);if(!names.length)return;try{localStorage.family=names.join(', ')}catch{}vote={names,picks:[]};ballot()},
+  cast:d=>{vote.picks.push(+d.i);ballot()},
+  backup:async()=>{const file=new File([JSON.stringify({app:'meals',recipes,history:history_,family:family()})],`meals-${day(0)}.json`,{type:'application/json'});
+    if(navigator.canShare?.({files:[file]}))return navigator.share({files:[file]}).catch(()=>{});
+    const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click()}
+};
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;await actions[b.dataset.a](b.dataset);render()});
+document.addEventListener('submit',async e=>{
+  e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
+  if(!v.name.trim())return alert('Please enter a name.');
+  const old=recipes.find(r=>r.id===f.dataset.id)||{id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),likes:0};
+  const r={...old,...v,name:v.name.trim(),prep:+v.prep,cook:+v.cook,weekend:!!v.weekend,photo:old.photo};
+  try{if(v.photo?.size)r.photo=await shrink(v.photo)}catch{alert('That photo could not be read. The recipe is saved without it.')}
+  try{await put('recipes',r)}catch{delete r.photo;try{await put('recipes',r);alert('Storage is full: saved without the photo.')}catch{return alert('Could not save. Free some space and try again.')}}
+  const at=recipes.findIndex(x=>x.id===r.id);at<0?recipes.push(r):recipes[at]=r;if(f.dataset.add)place(r);else refresh();dlg.close();render();
+});
+document.addEventListener('change',async e=>{
+  if(e.target.id!=='restore')return;
+  try{const d=L.parseBackup(await e.target.files[0].text());
+    if(!confirm('Replace everything on this phone with this backup?'))return;
+    const t=db.transaction(['recipes','history'],'readwrite');
+    for(const n of ['recipes','history']){t.objectStore(n).clear();d[n].forEach(x=>t.objectStore(n).put(x))}
+    await new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=no});
+    try{localStorage.family=d.family||''}catch{}
+    await load();refresh();render();
+  }catch{alert('That file could not be restored. Nothing was changed.')}
+});
+(async()=>{
+  const o=indexedDB.open('meals',1);o.onupgradeneeded=()=>{o.result.createObjectStore('recipes',{keyPath:'id'});o.result.createObjectStore('history',{keyPath:'date'})};
+  db=await req(o);await load();if(!recipes.length)view='recipes';refresh();render();
+  navigator.storage?.persist?.();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+})();
+</script></body></html>
